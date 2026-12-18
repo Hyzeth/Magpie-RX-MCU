@@ -16,4 +16,4 @@
 #define LCD_CS_PIN GPIO2
 
 static const uint16_t lcd_offset_x = 0;
-static const uint16_t lcd_offset_y = 35;
+static const uint16_t lcd_offset_y = 0;
