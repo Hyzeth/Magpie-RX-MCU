@@ -28,7 +28,7 @@ uint8_t bandwidth;
 uint8_t attenuator;
 uint8_t mode;
 uint8_t time_field;
-enum modulations {MOD_LSB = 0, MOD_USB = 1, MOD_AM = 2};
+enum modulations {MOD_LSB = 0, MOD_USB = 1, MOD_SAM = 2, MOD_SAM_L = 3, MOD_SAM_U = 4};
 enum bandwidths {BW_4K8 = 0, BW_2K8 = 1, BW_0K3 = 2};
 enum att_values {ATT0, ATT12, ATT24};
 enum modes {OPERATION, CORRECTION, VOLUME, TIME_SET, LOCK};
@@ -220,6 +220,33 @@ static bool rec_failed, rec_start_acknowledged;
 static uint32_t rec_request_started;
 static uint32_t rec_elapsed_seconds, rec_second_started;
 
+static bool is_sam(uint8_t mod)
+{
+    return mod == MOD_SAM || mod == MOD_SAM_L || mod == MOD_SAM_U;
+}
+
+/* The three existing LCD labels are indexed by MOD_LSB, MOD_USB, MOD_SAM. */
+static uint8_t modulation_marks(uint8_t mod)
+{
+    switch(mod)
+    {
+        case MOD_LSB:   return 1u << MOD_LSB;
+        case MOD_USB:   return 1u << MOD_USB;
+        case MOD_SAM:   return 1u << MOD_SAM;
+        case MOD_SAM_L: return (1u << MOD_SAM) | (1u << MOD_LSB);
+        case MOD_SAM_U: return (1u << MOD_SAM) | (1u << MOD_USB);
+        default:        return 0;
+    }
+}
+
+/* MOSI: [7] reserved, [6] stop, [5] start, [4:3] BW, [2:0] MOD. */
+static uint8_t fpga_modes_byte(void)
+{
+    return (modulation & 7u) | ((bandwidth & 3u) << 3)
+         | (rec_start ? (1u << 5) : 0u)
+         | (rec_stop  ? (1u << 6) : 0u);
+}
+
 static void record_file_name_update(void)
 {
     uint32_t current_rtc = rtc_get_counter_val();
@@ -228,7 +255,7 @@ static void record_file_name_update(void)
     struct tm file_time;
     localtime_r(&current_time, &file_time);
     const char *mod_name = modulation == MOD_USB ? "USB" :
-                           modulation == MOD_AM ? "SAM" : "LSB";
+                           is_sam(modulation) ? "SAM" : "LSB";
 
     /* Widths are bounded explicitly: always exactly 34 printable ASCII bytes. */
     snprintf(record_file_name, sizeof(record_file_name),
@@ -488,7 +515,7 @@ void lcd_print_freq_main(uint32_t freq)
 
 void draw_visor(void)
 {
-    static uint8_t modulation_prev = MOD_AM + 1;
+    static uint8_t modulation_prev = MOD_SAM_U + 1;
     static uint8_t bandwidth_prev = BW_0K3 + 1;
 
     uint16_t color = /*0x3d40*/0x2bc0;
@@ -498,14 +525,14 @@ void draw_visor(void)
     {
         lcd_fill_rect(160-38, 1, 77, 3, bg_color);  // clear whole +- 4/8 kHz range
 
-        if(modulation == MOD_AM)
+        if(modulation == MOD_SAM)
         {
             
             if(bandwidth == BW_4K8) lcd_fill_rect(160-38, 1, 77, 3, color);
             if(bandwidth == BW_2K8) lcd_fill_rect(160-22, 1, 45, 3, color);
         }
 
-        if(modulation == MOD_LSB)
+        if(modulation == MOD_LSB || modulation == MOD_SAM_L)
         {
             
             if(bandwidth == BW_4K8) lcd_fill_rect(160-38, 1, 38, 3, color);
@@ -513,7 +540,7 @@ void draw_visor(void)
             if(bandwidth == BW_0K3) lcd_fill_rect(160-9, 1, 3, 3, color);
         }
 
-        if(modulation == MOD_USB)
+        if(modulation == MOD_USB || modulation == MOD_SAM_U)
         {
             
             if(bandwidth == BW_4K8) lcd_fill_rect(160+1, 1, 38, 3, color);
@@ -596,7 +623,7 @@ static void shutdown_power_off(void)
     uint32_t freq_word = (uint32_t)(
         (double)((uint64_t)1 << 32) / adc_samp_freq * (double)freq
         * (1.0 + correction_ppb * 1e-9));
-    uint8_t modes_byte = ((bandwidth & 3u) << 2) | (modulation & 3u) | (1u << 5);
+    uint8_t modes_byte = fpga_modes_byte();
     uint32_t last_exchange = millis - LOOP_PERIOD_MS;
     uint8_t stop_frames = 0;
     bool power_held = pwr_btn() == BTN_HLD || pwr_btn() == BTN_PRS;
@@ -751,9 +778,11 @@ void modes_routine(uint16_t color, uint16_t bg_color)
         {
             switch(modulation)
             {
-                case MOD_LSB: modulation = MOD_USB; break;
-                case MOD_USB: modulation = (bandwidth == BW_0K3)? MOD_LSB : MOD_AM; break;
-                case MOD_AM:  modulation = MOD_LSB; break;
+                case MOD_LSB:   modulation = MOD_USB; break;
+                case MOD_USB:   modulation = bandwidth == BW_0K3 ? MOD_LSB : MOD_SAM; break;
+                case MOD_SAM:   modulation = MOD_SAM_L; break;
+                case MOD_SAM_L: modulation = MOD_SAM_U; break;
+                case MOD_SAM_U: modulation = MOD_LSB; break;
                 default: modulation = MOD_LSB;
             }
 
@@ -766,7 +795,7 @@ void modes_routine(uint16_t color, uint16_t bg_color)
             switch(bandwidth)
             {
                 case BW_4K8: bandwidth = BW_2K8; break;
-                case BW_2K8: bandwidth = (modulation == MOD_AM) ? BW_4K8 : BW_0K3; break;
+                case BW_2K8: bandwidth = is_sam(modulation) ? BW_4K8 : BW_0K3; break;
                 case BW_0K3: bandwidth = BW_4K8; break;
                 default: bandwidth = BW_4K8;
             }
@@ -905,14 +934,16 @@ void modes_routine(uint16_t color, uint16_t bg_color)
     if(!drawn || (prev_bw == BW_0K3) != (bandwidth == BW_0K3))
         lcd_print(278, 70, SCALE_1, ALIGN_LEFT, "SAM",
                   bandwidth != BW_0K3 ? 0x055F : 0xB211, bg_color);
-    if(!drawn || (prev_mod == MOD_AM) != (modulation == MOD_AM))
+    if(!drawn || is_sam(prev_mod) != is_sam(modulation))
         lcd_print(278, 85, SCALE_1, ALIGN_LEFT, "0.3",
-                  modulation != MOD_AM ? 0x055F : 0xB211, bg_color);
+                  !is_sam(modulation) ? 0x055F : 0xB211, bg_color);
 
+    uint8_t marks = modulation_marks(modulation);
+    uint8_t changed_marks = marks ^ modulation_marks(prev_mod);
     for(uint8_t i = 0; i < 3; i++)
     {
-        if(!drawn || (prev_mod == i) != (modulation == i))
-            lcd_fill_rect(230 + 24*i, 79, 18, 2, modulation == i ? color : bg_color);
+        if(!drawn || (changed_marks & (1u << i)))
+            lcd_fill_rect(230 + 24*i, 79, 18, 2, (marks & (1u << i)) ? color : bg_color);
         if(!drawn || (prev_bw == i) != (bandwidth == i))
             lcd_fill_rect(230 + 24*i, 94, 18, 2, bandwidth == i ? color : bg_color);
         if(!drawn || (prev_att == i) != (attenuator == i))
@@ -1235,9 +1266,7 @@ void main(void){
         
         spi_rx_struct spi_rx;
         record_buttons_poll(millis);
-        uint8_t modes_byte = ((0b11 & bandwidth) << 2) | (0b11 & modulation)
-                           | (rec_start ? (1u << 4) : 0)
-                           | (rec_stop  ? (1u << 5) : 0);
+        uint8_t modes_byte = fpga_modes_byte();
         spi_rx = fpga_spi_xfer(freq_word, modes_byte);
         record_status_update(spi_rx.status_byte, millis);
         record_indicator_draw();
@@ -1250,7 +1279,7 @@ void main(void){
 
         static bool status_drawn;
         static uint8_t sam_prev, correction_prev;
-        uint8_t sam_state = modulation == MOD_AM ? (sam_lock ? 2 : 1) : 0;
+        uint8_t sam_state = is_sam(modulation) ? (sam_lock ? 2 : 1) : 0;
         uint8_t correction_state = mode == CORRECTION ? (corr_err_dir ? 2 : 1) : 0;
         if(!status_drawn || sam_state != sam_prev)
             lcd_fill_rect(300, 70, 7, 7,
