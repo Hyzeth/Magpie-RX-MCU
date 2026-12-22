@@ -14,7 +14,7 @@ const uint32_t LCD_DC_PORT_RCC;
 const uint32_t LCD_RESET_PORT_RCC;
 const uint32_t LCD_CS_PORT_RCC;
 
-static uint16_t lcd_buffer[8192];
+static uint16_t lcd_buffer[4096];
 volatile uint16_t color_static;
 volatile bool dma_busy;
 
@@ -107,11 +107,23 @@ void lcd_reset(void)
     delay(100000);
 }
 
+// On STM32F1 change the word length only with SPE cleared.
+static void lcd_frame_size(uint16_t dff)
+{
+    uint16_t cr1 = SPI_CR1(LCD_SPI);
+    if((cr1 & SPI_CR1_DFF) == dff) return;
+    spi_disable(LCD_SPI);
+    SPI_CR1(LCD_SPI) = (cr1 & ~(SPI_CR1_DFF | SPI_CR1_SPE)) | dff;
+    spi_enable(LCD_SPI);
+}
+
 void lcd_send_cmd_8(uint8_t cmd)
 {
+    while(dma_busy) {}
     while((SPI_SR(LCD_SPI) & SPI_SR_BSY));
+    gpio_set(LCD_CS_PORT, LCD_CS_PIN);
+    lcd_frame_size(0);
     gpio_clear(LCD_CS_PORT, LCD_CS_PIN);
-    spi_set_dff_8bit(LCD_SPI);
     gpio_clear(LCD_DC_PORT, LCD_DC_PIN);
     spi_write(LCD_SPI, cmd);
     while((SPI_SR(LCD_SPI) & SPI_SR_BSY));
@@ -121,8 +133,8 @@ void lcd_send_cmd_8(uint8_t cmd)
 void lcd_send_data_8(uint8_t data)
 {
     while((SPI_SR(LCD_SPI) & SPI_SR_BSY));
+    lcd_frame_size(0);
     gpio_clear(LCD_CS_PORT, LCD_CS_PIN);
-    spi_set_dff_8bit(LCD_SPI);
     gpio_set(LCD_DC_PORT, LCD_DC_PIN);
     spi_write(LCD_SPI, data);
     while((SPI_SR(LCD_SPI) & SPI_SR_BSY));
@@ -132,8 +144,8 @@ void lcd_send_data_8(uint8_t data)
 void lcd_send_data_16(uint16_t data)
 {
     while((SPI_SR(LCD_SPI) & SPI_SR_BSY));
+    lcd_frame_size(SPI_CR1_DFF);
     gpio_clear(LCD_CS_PORT, LCD_CS_PIN);
-    spi_set_dff_16bit(LCD_SPI);
     gpio_set(LCD_DC_PORT, LCD_DC_PIN);
     spi_write(LCD_SPI, data);
     while((SPI_SR(LCD_SPI) & SPI_SR_BSY));
@@ -168,7 +180,7 @@ void dma1_channel3_isr(void)
 void lcd_dma_send(uint32_t length)
 {
     while(dma_busy == true){}
-    spi_set_dff_16bit(LCD_SPI);
+    lcd_frame_size(SPI_CR1_DFF);
     gpio_set(LCD_DC_PORT, LCD_DC_PIN);
     gpio_clear(LCD_CS_PORT, LCD_CS_PIN);
     //dma_disable_channel(DMA1, DMA_CHANNEL3);
@@ -182,7 +194,7 @@ void lcd_dma_send(uint32_t length)
 void lcd_dma_fill(uint16_t length)
 {
     while(dma_busy == true){}
-    spi_set_dff_16bit(LCD_SPI);
+    lcd_frame_size(SPI_CR1_DFF);
     gpio_set(LCD_DC_PORT, LCD_DC_PIN);
     gpio_clear(LCD_CS_PORT, LCD_CS_PIN);
     //dma_disable_channel(DMA1, DMA_CHANNEL3);
@@ -517,16 +529,23 @@ void lcd_draw_scale(uint16_t x, uint16_t y, uint16_t dx, uint16_t dy, uint32_t f
     snprintf(num_3, 11, "   %d   ", (freq_local-offset_3*125)/1000+20);
     snprintf(num_4, 11, "   %d   ", (freq_local-offset_4*125)/1000+20);
 
-    if(flush) lcd_fill_rect(0, 20, 320, 8, 0x0025);
+    const uint16_t labels_y = y + dy + 6;
+    if(flush) lcd_fill_rect(0, labels_y, 320, 8, 0x0025);
 
-    if(num_1_pos > 29 && num_1_pos < 291) lcd_print(num_1_pos, 20, SCALE_1, ALIGN_CENTER, num_1, 0x055F, 0x0025);
-    else                                  lcd_print(num_1_pos, 20, SCALE_1, ALIGN_CENTER, "         ", 0x055F, 0x0025);
-    if(num_2_pos > 29 && num_2_pos < 291) lcd_print(num_2_pos, 20, SCALE_1, ALIGN_CENTER, num_2, 0x055F, 0x0025);
-    else                                  lcd_print(num_2_pos, 20, SCALE_1, ALIGN_CENTER, "         ", 0x055F, 0x0025);
-    if(num_3_pos > 29 && num_3_pos < 291) lcd_print(num_3_pos, 20, SCALE_1, ALIGN_CENTER, num_3, 0x055F, 0x0025);
-    else                                  lcd_print(num_3_pos, 20, SCALE_1, ALIGN_CENTER, "         ", 0x055F, 0x0025);
-    if(num_4_pos > 29 && num_4_pos < 291) lcd_print(num_4_pos, 20, SCALE_1, ALIGN_CENTER, num_4, 0x055F, 0x0025);
-    else                                  lcd_print(num_4_pos, 20, SCALE_1, ALIGN_CENTER, "         ", 0x055F, 0x0025);
+    const uint16_t pos[] = {num_1_pos,num_2_pos,num_3_pos,num_4_pos};
+    char *labels[] = {num_1,num_2,num_3,num_4};
+    for(unsigned i=0; i<4; ++i)
+    {
+        if(pos[i]>=30 && pos[i]<=290)
+            lcd_print(pos[i],labels_y,SCALE_1,ALIGN_CENTER,labels[i],0x055F,0x0025);
+        else
+        {
+            // Clear a clipped label without wrapping its address past the LCD.
+            unsigned left = pos[i]<30 ? 0 : pos[i]-30;
+            unsigned right = pos[i]>290 ? 320 : pos[i]+30;
+            lcd_fill_rect(left,labels_y,right-left,7,0x0025);
+        }
+    }
 
 }
 
@@ -607,4 +626,51 @@ void lcd_draw_line(uint16_t x1, uint16_t y1, uint16_t x2, uint16_t y2, uint16_t 
             y1 += sy;
         }
     }
+}
+// 40 strips, each owning exactly eight columns. A steep link belongs to
+// the higher endpoint. Include both neighbours in dirty tracking.
+void lcd_draw_spectrum(const uint8_t *height)
+{
+    static uint8_t previous[320];
+    static bool drawn;
+    for(unsigned left=0; left<320; left+=8)
+    {
+        unsigned low=LCD_SPECTRUM_HEIGHT-1, high=0;
+        bool dirty=!drawn;
+        unsigned stop=left+8<320 ? left+9 : 320;
+        for(unsigned x=left ? left-1 : 0; x<stop; ++x)
+        {
+            unsigned h=height[x], old=drawn ? previous[x] : h;
+            if(h!=old) dirty=true;
+            if(h<low) low=h;
+            if(old<low) low=old;
+            if(h>high) high=h;
+            if(old>high) high=old;
+        }
+        if(!dirty) continue;
+
+        unsigned pixels=8*(high-low+1);
+        while(dma_busy) {}
+        for(unsigned i=0; i<pixels; ++i) lcd_buffer[i]=0x0025;
+        for(unsigned x=left; x<left+8; ++x)
+        {
+            // Keep an isolated carrier exactly one column wide.
+            unsigned bottom=height[x];
+            if(x && height[x-1]+1u<bottom) bottom=height[x-1]+1u;
+            if(x<319 && height[x+1]+1u<bottom) bottom=height[x+1]+1u;
+            for(unsigned h=bottom; h<=height[x]; ++h)
+                lcd_buffer[8*(high-h)+x-left]=0x055f;
+        }
+
+        lcd_send_cmd_8(0x2A);
+        lcd_send_data_16(x_crtd(left));
+        lcd_send_data_16(x_crtd(left+7));
+        lcd_send_cmd_8(0x2B);
+        lcd_send_data_16(y_crtd(LCD_SPECTRUM_HEIGHT-1-high));
+        lcd_send_data_16(y_crtd(LCD_SPECTRUM_HEIGHT-1-low));
+        lcd_send_cmd_8(0x2C);
+        lcd_dma_send(pixels);
+    }
+    memcpy(previous,height,sizeof(previous));
+    drawn=true;
 }

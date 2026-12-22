@@ -27,3 +27,6 @@ void lcd_send_data_8(uint8_t data);
 
 
 
+
+enum { LCD_SPECTRUM_HEIGHT = 68 };
+void lcd_draw_spectrum(const uint8_t *height);

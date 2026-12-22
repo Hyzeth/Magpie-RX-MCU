@@ -43,6 +43,29 @@ uint32_t millis_mem;
 bool shutdown_cancel;
 int16_t encoder_delta;
 
+/* 320 x 240 panel. Related graphics share an anchor and keep their pixel size. */
+enum {
+    // Original 320 x 170 layout anchored below the 68-line panorama.
+    UI_TOP = 70,
+    UI_SCALE_Y = UI_TOP+5, UI_FREQ_Y = UI_TOP+40,
+    UI_TIME_Y = UI_TOP+70, UI_DATE_Y = UI_TOP+80,
+    UI_REC_Y = UI_TOP+90, UI_VBAT_Y = UI_TOP+98,
+    UI_MOD_Y = UI_TOP+70, UI_BW_Y = UI_TOP+85,
+    UI_ATT_Y = UI_TOP+100, UI_VOL_Y = UI_TOP+115,
+    UI_CORR_Y = UI_TOP+68, UI_OFF_Y = UI_TOP+115, UI_SIGNAL_Y = UI_TOP+120,
+    UI_BAR_Y = UI_TOP+143, UI_NUMBERS_Y = UI_TOP+150, UI_LOCK_Y = UI_TOP+140,
+    UI_POWER_Y = 113, UI_WAIT_Y = 148
+};
+
+static void clear_display(void)
+{
+    /* 76800 pixels exceed the 16-bit DMA count. Wait before changing windows. */
+    while(dma_busy) {}
+    lcd_fill_rect(0, 0, 320, 120, 0x0025);
+    while(dma_busy) {}
+    lcd_fill_rect(0, 120, 320, 120, 0x0025);
+}
+
 /* Cache rendered text, including its colour. Each slot has fixed coordinates,
  * scale and alignment. Do not use these slots for overlapping screen regions. */
 enum text_slots { TEXT_MAIN, TEXT_SMETER, TEXT_TIME, TEXT_DATE,
@@ -356,8 +379,8 @@ static void record_indicator_draw(void)
     else if(rec_failed)
         snprintf(text, sizeof(text), "REC FAIL");
 
-    /* Time y=70, date y=80, recording y=90; same 10-pixel pitch. */
-    print_changed(TEXT_RECORD, 20, 90, SCALE_1, ALIGN_LEFT, text, 0xF800, 0x0025);
+    /* Time, date and recording share a 10-pixel pitch. */
+    print_changed(TEXT_RECORD, 20, UI_REC_Y, SCALE_1, ALIGN_LEFT, text, 0xF800, 0x0025);
 }
 
 struct packet
@@ -481,7 +504,7 @@ void voltmeter_routine()
         uint8_t volt_frac_2 = (V_mv % 100) / 10;
         
         snprintf(voltage_string, sizeof(voltage_string), "Vbat:%d.%d%dV", volt_int, volt_frac_1, volt_frac_2);
-        print_changed(TEXT_VOLTAGE, 35, 98, SCALE_1, ALIGN_LEFT, voltage_string, 0x055f, 0x0025);
+        print_changed(TEXT_VOLTAGE, 35, UI_VBAT_Y, SCALE_1, ALIGN_LEFT, voltage_string, 0x055f, 0x0025);
 
         /* One sample is enough; shutdown is latched by the blocking handshake. */
         if(volt_float <= 6.2f) shutdown_power_off();
@@ -510,7 +533,7 @@ void lcd_print_freq_main(uint32_t freq)
     else
     if(mode == TIME_SET) snprintf(print_buffer, sizeof(print_buffer), "    Time set...    ");
 
-    print_changed(TEXT_MAIN, 161, 40, SCALE_2, ALIGN_CENTER, print_buffer, 0x055F, 0x0025);
+    print_changed(TEXT_MAIN, 161, UI_FREQ_Y, SCALE_2, ALIGN_CENTER, print_buffer, 0x055F, 0x0025);
 }
 
 void draw_visor(void)
@@ -523,33 +546,33 @@ void draw_visor(void)
 
     if(modulation != modulation_prev || bandwidth != bandwidth_prev)
     {
-        lcd_fill_rect(160-38, 1, 77, 3, bg_color);  // clear whole +- 4/8 kHz range
+        lcd_fill_rect(160-38, UI_SCALE_Y - 4, 77, 3, bg_color);  // clear whole +- 4/8 kHz range
 
         if(modulation == MOD_SAM)
         {
             
-            if(bandwidth == BW_4K8) lcd_fill_rect(160-38, 1, 77, 3, color);
-            if(bandwidth == BW_2K8) lcd_fill_rect(160-22, 1, 45, 3, color);
+            if(bandwidth == BW_4K8) lcd_fill_rect(160-38, UI_SCALE_Y - 4, 77, 3, color);
+            if(bandwidth == BW_2K8) lcd_fill_rect(160-22, UI_SCALE_Y - 4, 45, 3, color);
         }
 
         if(modulation == MOD_LSB || modulation == MOD_SAM_L)
         {
             
-            if(bandwidth == BW_4K8) lcd_fill_rect(160-38, 1, 38, 3, color);
-            if(bandwidth == BW_2K8) lcd_fill_rect(160-22, 1, 22, 3, color);
-            if(bandwidth == BW_0K3) lcd_fill_rect(160-9, 1, 3, 3, color);
+            if(bandwidth == BW_4K8) lcd_fill_rect(160-38, UI_SCALE_Y - 4, 38, 3, color);
+            if(bandwidth == BW_2K8) lcd_fill_rect(160-22, UI_SCALE_Y - 4, 22, 3, color);
+            if(bandwidth == BW_0K3) lcd_fill_rect(160-9, UI_SCALE_Y - 4, 3, 3, color);
         }
 
         if(modulation == MOD_USB || modulation == MOD_SAM_U)
         {
             
-            if(bandwidth == BW_4K8) lcd_fill_rect(160+1, 1, 38, 3, color);
-            if(bandwidth == BW_2K8) lcd_fill_rect(160+1, 1, 22, 3, color);
-            if(bandwidth == BW_0K3) lcd_fill_rect(160+7, 1, 3, 3, color);
+            if(bandwidth == BW_4K8) lcd_fill_rect(160+1, UI_SCALE_Y - 4, 38, 3, color);
+            if(bandwidth == BW_2K8) lcd_fill_rect(160+1, UI_SCALE_Y - 4, 22, 3, color);
+            if(bandwidth == BW_0K3) lcd_fill_rect(160+7, UI_SCALE_Y - 4, 3, 3, color);
         }
 
-        lcd_draw_line(160, 0, 160, 4, 0xe8c3);
-        lcd_draw_line(160, 14, 160, 18, 0xe8c3);
+        lcd_fill_rect(160, UI_SCALE_Y - 5, 1, 5, 0xe8c3);
+        lcd_fill_rect(160, UI_SCALE_Y + 9, 1, 5, 0xe8c3);
     }
 
     modulation_prev = modulation;
@@ -565,45 +588,63 @@ void draw_lock(bool locked)
     uint16_t unlock_color = 0x0660;
     uint16_t bg_color = 0x0025;
 
-    if(locked) lcd_draw_bmp(295, 140, size_x, size_y, bmp_locked, 1, lock_color, bg_color);
-    else             lcd_draw_bmp(295, 140, size_x, size_y, bmp_unlocked, 1, unlock_color, bg_color);
+    if(locked) lcd_draw_bmp(295, UI_LOCK_Y, size_x, size_y, bmp_locked, 1, lock_color, bg_color);
+    else             lcd_draw_bmp(295, UI_LOCK_Y, size_x, size_y, bmp_unlocked, 1, unlock_color, bg_color);
 }
+
+static uint8_t spectrum_rx[320];
+static bool spectrum_ready;
 
 spi_rx_struct fpga_spi_xfer(uint32_t freq_word, uint8_t modes_byte)
 {
-        while(dma_busy) {}
-        while((SPI_SR(LCD_SPI) & SPI_SR_BSY));
-        gpio_set(LCD_CS_PORT, LCD_CS_PIN);
-        spi_set_dff_8bit(LCD_SPI);
-        gpio_clear(FPGA_CS_PORT, FPGA_CS_PIN);
+    static bool seen;
+    static uint8_t last_frame;
+    while(dma_busy) {}
+    while(SPI_SR(LCD_SPI) & SPI_SR_BSY) {}
+    gpio_set(LCD_CS_PORT, LCD_CS_PIN);
 
-        uint8_t status_byte = spi_xfer(LCD_SPI, modes_byte);
-        uint8_t s_meter_byte = spi_xfer(LCD_SPI, volume);
+    // LCD transfers are TX-only. Drain DR then SR to clear stale RXNE/OVR.
+    (void)SPI_DR(LCD_SPI);
+    (void)SPI_SR(LCD_SPI);
+    uint16_t saved_cr1 = SPI_CR1(LCD_SPI);
+    spi_disable(LCD_SPI);
+    spi_set_dff_8bit(LCD_SPI);
+    spi_set_baudrate_prescaler(LCD_SPI, SPI_CR1_BR_FPCLK_DIV_4);  // libopencm3 expects unshifted BR, PCLK/4
+    spi_enable(LCD_SPI);
+    gpio_clear(FPGA_CS_PORT, FPGA_CS_PIN);
+    for(volatile unsigned i=0; i<32; ++i) __asm__ volatile ("nop");
 
-        for(int i = 0; i < 4; i++)                              // Send freq word
-        {
-            while((SPI_SR(LCD_SPI) & SPI_SR_BSY));
-            spi_write(LCD_SPI, (freq_word >> (8*(3-i))) & 0xFF);
-        }
+    // Mode 3, MSB first. Read every received byte, including the control prefix.
+    spi_rx_struct reply;
+    reply.status_byte = spi_xfer(LCD_SPI, modes_byte);
+    reply.s_meter_byte = spi_xfer(LCD_SPI, volume);
+    uint8_t magic = spi_xfer(LCD_SPI, freq_word >> 24);
+    uint8_t frame = spi_xfer(LCD_SPI, freq_word >> 16);
+    bool fetch = magic == 0xa5 && (!seen || frame != last_frame);
+    spectrum_rx[0] = spi_xfer(LCD_SPI, (freq_word >> 8) & 255);
+    spectrum_rx[1] = spi_xfer(LCD_SPI, freq_word & 255);
+    for(unsigned i=0; i<FILE_NAME_BYTES; ++i)
+        spectrum_rx[2+i] = spi_xfer(LCD_SPI, (uint8_t)record_file_name[i]);
 
-        /* Extend the same CS transaction: 6 control bytes + 34 filename bytes.
-         * Keep spi_write (no reads), preserving the existing RX pipeline. */
-        for(uint8_t i = 0; i < FILE_NAME_BYTES; i++)
-        {
-            while((SPI_SR(LCD_SPI) & SPI_SR_BSY));
-            spi_write(LCD_SPI, (uint8_t)record_file_name[i]);
-        }
+    if(fetch)
+        for(unsigned i=2+FILE_NAME_BYTES; i<320; ++i)
+            spectrum_rx[i] = spi_xfer(LCD_SPI, 0);
 
-        while((SPI_SR(LCD_SPI) & SPI_SR_BSY));
-        gpio_set(FPGA_CS_PORT, FPGA_CS_PIN);
+    while(SPI_SR(LCD_SPI) & SPI_SR_BSY) {}
+    gpio_set(FPGA_CS_PORT, FPGA_CS_PIN);
+    spi_disable(LCD_SPI);
+    SPI_CR1(LCD_SPI) = saved_cr1;
 
-        spi_rx_struct spi_return;
-
-        spi_return.s_meter_byte = s_meter_byte;
-        spi_return.status_byte = status_byte;
-
-        return spi_return;
-
+    spectrum_ready = false;
+    if(fetch)
+    {
+        for(unsigned i=0; i<320; ++i)
+            if(spectrum_rx[i] >= LCD_SPECTRUM_HEIGHT) return reply;
+        last_frame = frame;
+        seen = true;
+        spectrum_ready = true;
+    }
+    return reply;
 }
 
 /* Both power-off paths use this handshake. status_byte[3] must remain high
@@ -615,8 +656,8 @@ static void shutdown_power_off(void)
     rec_stop = true;
     rec_failed = false;
 
-    lcd_fill_rect(0, 0, 320, 170, 0x0025);
-    lcd_print(161, 80, SCALE_2, ALIGN_CENTER, "Power Down", 0x055F, 0x0025);
+    clear_display();
+    lcd_print(161, UI_POWER_Y, SCALE_2, ALIGN_CENTER, "Power Down", 0x055F, 0x0025);
 
     /* Freeze the radio settings while shutting down. No button handler may
      * cancel rec_stop or start another recording during this procedure. */
@@ -630,12 +671,7 @@ static void shutdown_power_off(void)
     /* Preserve the original press time for manual shutdown (already held 2 s). */
     uint32_t power_pressed_at = pwr_btn() == BTN_HLD ? millis_mem : millis;
 
-    /* Keep the established SPI RX pipeline unchanged. Its first results can
-     * predate rec_stop: the MCU retains an unread status byte and the FPGA
-     * loads its response on the previous CS release, before committing modes.
-     * Ignore the first three replies; the fourth is sampled after the first
-     * stop packet has been committed (also when there is no intervening LCD SPI).
-     */
+    /* Allow the FPGA to consume STOP and report recorder completion. */
     for(;;)
     {
         uint32_t now = millis;
@@ -665,7 +701,7 @@ void static_elements_draw(void)
     const char* s_meter_nums[9] = {" ", "1", "3", "5", "7", "9", "+12", "+24", "+36"};
     uint16_t nums_x = 15;
     uint16_t nums_x_step = 32;
-    uint16_t nums_y = 150;
+    uint16_t nums_y = UI_NUMBERS_Y;
 
     lcd_print(nums_x + nums_x_step/2, nums_y, SCALE_1, ALIGN_CENTER, "0", 0x055f, 0x0025);
 
@@ -674,12 +710,12 @@ void static_elements_draw(void)
         lcd_print(nums_x + nums_x_step*i, nums_y, SCALE_1, ALIGN_CENTER, s_meter_nums[i], 0x055f, 0x0025);
     }
 
-    lcd_print(200, 70, SCALE_1, ALIGN_LEFT, "MOD: LSB USB ", 0x055f, 0x0025);
-    lcd_print(200, 85, SCALE_1, ALIGN_LEFT, " BW: 4.8 2.8 ", 0x055f, 0x0025);
-    lcd_print(200, 100, SCALE_1, ALIGN_LEFT, "ATT:  0  -12 -24", 0x055f, 0x0025);
-    lcd_print(200, 115, SCALE_1, ALIGN_LEFT, "VOL:", 0x055f, 0x0025);
+    lcd_print(200, UI_MOD_Y, SCALE_1, ALIGN_LEFT, "MOD: LSB USB ", 0x055f, 0x0025);
+    lcd_print(200, UI_BW_Y, SCALE_1, ALIGN_LEFT, " BW: 4.8 2.8 ", 0x055f, 0x0025);
+    lcd_print(200, UI_ATT_Y, SCALE_1, ALIGN_LEFT, "ATT:  0  -12 -24", 0x055f, 0x0025);
+    lcd_print(200, UI_VOL_Y, SCALE_1, ALIGN_LEFT, "VOL:", 0x055f, 0x0025);
 
-    lcd_fill_rect(230, 116, 3, 6, 0x0e00);      // Volume zero mark
+    lcd_fill_rect(230, UI_VOL_Y + 1, 3, 6, 0x0e00);      // Volume zero mark
 
 }
 
@@ -728,32 +764,23 @@ void s_meter_print(uint8_t s_value, bool ovr)
     if(ovr) color = 0xB211;
     else color = 0x055f;
 
-    print_changed(TEXT_SMETER, 20, 120, SCALE_2, ALIGN_LEFT, s_value_string, color, 0x0025);
+    print_changed(TEXT_SMETER, 20, UI_SIGNAL_Y, SCALE_2, ALIGN_LEFT, s_value_string, color, 0x0025);
 }
 
 void s_meter_bar_draw(uint8_t s_value)
 {
     
-  //  static uint8_t previous;
-  //  /* The screen background already represents zero on first draw. */
-  //  if(s_value > 15 || s_value == previous) return;
-  //  uint8_t lower = s_value < previous ? s_value : previous;
-  //  uint8_t upper = s_value > previous ? s_value : previous;
-  //  lcd_fill_rect(31 + 16 * lower, 143, 16 * (upper - lower), 3,
-  //                s_value > previous ? 0x055f : 0x0025);
-  //  previous = s_value;
-
     static uint16_t previous_pixels = 0;
     uint16_t pixels = (s_value > 240) ? 240 : s_value;
 
     if (pixels > previous_pixels)
     {
-        lcd_fill_rect(31 + previous_pixels, 143,
+        lcd_fill_rect(31 + previous_pixels, UI_BAR_Y,
                       pixels - previous_pixels, 3, 0x055f);
     }
     else if (pixels < previous_pixels)
     {
-        lcd_fill_rect(31 + pixels, 143,
+        lcd_fill_rect(31 + pixels, UI_BAR_Y,
                       previous_pixels - pixels, 3, 0x0025);
     }
 
@@ -765,8 +792,8 @@ void lcd_print_time(void)
 {
     strftime(time_string, sizeof(time_string), "%H:%M:%S UTC ", &time_struct);
     strftime(date_string, sizeof(date_string), "%d-%m-%Y" , &time_struct);
-    print_changed(TEXT_TIME, 20, 70, SCALE_1, ALIGN_LEFT, time_string, 0x055F, 0x0025);
-    print_changed(TEXT_DATE, 20, 80, SCALE_1, ALIGN_LEFT, date_string, 0x055F, 0x0025);
+    print_changed(TEXT_TIME, 20, UI_TIME_Y, SCALE_1, ALIGN_LEFT, time_string, 0x055F, 0x0025);
+    print_changed(TEXT_DATE, 20, UI_DATE_Y, SCALE_1, ALIGN_LEFT, date_string, 0x055F, 0x0025);
 }
 
 void modes_routine(uint16_t color, uint16_t bg_color)
@@ -932,10 +959,10 @@ void modes_routine(uint16_t color, uint16_t bg_color)
     uint8_t selected_time_field = mode == TIME_SET ? time_field : 0xff;
 
     if(!drawn || (prev_bw == BW_0K3) != (bandwidth == BW_0K3))
-        lcd_print(278, 70, SCALE_1, ALIGN_LEFT, "SAM",
+        lcd_print(278, UI_MOD_Y, SCALE_1, ALIGN_LEFT, "SAM",
                   bandwidth != BW_0K3 ? 0x055F : 0xB211, bg_color);
     if(!drawn || is_sam(prev_mod) != is_sam(modulation))
-        lcd_print(278, 85, SCALE_1, ALIGN_LEFT, "0.3",
+        lcd_print(278, UI_BW_Y, SCALE_1, ALIGN_LEFT, "0.3",
                   !is_sam(modulation) ? 0x055F : 0xB211, bg_color);
 
     uint8_t marks = modulation_marks(modulation);
@@ -943,21 +970,22 @@ void modes_routine(uint16_t color, uint16_t bg_color)
     for(uint8_t i = 0; i < 3; i++)
     {
         if(!drawn || (changed_marks & (1u << i)))
-            lcd_fill_rect(230 + 24*i, 79, 18, 2, (marks & (1u << i)) ? color : bg_color);
+            lcd_fill_rect(230 + 24*i, UI_MOD_Y + 9, 18, 2, (marks & (1u << i)) ? color : bg_color);
         if(!drawn || (prev_bw == i) != (bandwidth == i))
-            lcd_fill_rect(230 + 24*i, 94, 18, 2, bandwidth == i ? color : bg_color);
+            lcd_fill_rect(230 + 24*i, UI_BW_Y + 9, 18, 2, bandwidth == i ? color : bg_color);
         if(!drawn || (prev_att == i) != (attenuator == i))
-            lcd_fill_rect(230 + 24*i, 109, 18, 2, attenuator == i ? color : bg_color);
+            lcd_fill_rect(230 + 24*i, UI_ATT_Y + 9, 18, 2, attenuator == i ? color : bg_color);
     }
     if(!drawn || blink != prev_blink)
-        lcd_fill_rect(200, 125, 18, 2, blink ? color : bg_color);
+        lcd_fill_rect(200, UI_VOL_Y + 10, 18, 2, blink ? color : bg_color);
 
     for(uint8_t i = 1; i < 32; i++)
         if(!drawn || (prev_volume >= i) != (volume >= i))
-            lcd_fill_rect(232 + 2*i, 116, 1, 6, volume >= i ? 0x055F : bg_color);
+            lcd_fill_rect(232 + 2*i, UI_VOL_Y + 1, 1, 6, volume >= i ? 0x055F : bg_color);
 
     const uint16_t field_x[] = {56, 38, 20, 20, 38, 56};
-    const uint16_t field_y[] = {78, 78, 78, 88, 88, 88};
+    const uint16_t field_y[] = {UI_TIME_Y + 8, UI_TIME_Y + 8, UI_TIME_Y + 8,
+                                UI_DATE_Y + 8, UI_DATE_Y + 8, UI_DATE_Y + 8};
     for(uint8_t i = SEC; i <= YEAR; i++)
         if(!drawn || (prev_time_field == i) != (selected_time_field == i))
             lcd_fill_rect(field_x[i], field_y[i], i == YEAR ? 24 : 12, 1,
@@ -1068,7 +1096,7 @@ void shutdown_timer()
         snprintf(print_buffer, sizeof(print_buffer), "OFF: %d min  ", secs_shutdown/60);
     }
     else print_buffer[0] = '\0';
-    print_changed(TEXT_SHUTDOWN, 80, 115, SCALE_1, ALIGN_LEFT,
+    print_changed(TEXT_SHUTDOWN, 80, UI_OFF_Y, SCALE_1, ALIGN_LEFT,
                   print_buffer, 0x055f, 0x0025);
 
     if(secs_shutdown == 1 && pwr_btn() != BTN_HLD)
@@ -1100,14 +1128,20 @@ void main(void){
 
     buttons_setup();
 
+    // Keep FPGA deselected throughout LCD startup on the shared bus.
+    gpio_set(FPGA_CS_PORT, FPGA_CS_PIN);
+    gpio_set_mode(GPIOA, GPIO_MODE_INPUT, GPIO_CNF_INPUT_FLOAT, GPIO6); // SPI1 MISO
+    gpio_set_mode(FPGA_CS_PORT, GPIO_MODE_OUTPUT_50_MHZ, GPIO_CNF_OUTPUT_PUSHPULL, FPGA_CS_PIN);
     lcd_dma_setup();
     lcd_init(5);
 
-    lcd_send_cmd_8(0xC3);
-    lcd_send_data_8(63);
+    lcd_send_cmd_8(0x20); // INVOFF
 
-    lcd_fill_rect(0,0,320,170,0x0025);  // Main background
-    lcd_print(161, 80, SCALE_2, ALIGN_CENTER, "Power Up...", 0x055F, 0x0025);
+    lcd_send_cmd_8(0xC3);
+    lcd_send_data_8(0);
+
+    clear_display();  // Main background
+    lcd_print(161, UI_POWER_Y, SCALE_2, ALIGN_CENTER, "Power Up...", 0x055F, 0x0025);
     
     gpio_set_mode(PWR_HLD_PORT, GPIO_MODE_OUTPUT_50_MHZ, GPIO_CNF_OUTPUT_PUSHPULL, PWR_HLD_PIN);
 
@@ -1125,7 +1159,7 @@ void main(void){
                 /* Power is latched: the button can now be released.
                  * FPGA DONE is not wired to the MCU; allow two more seconds. */
                 uint32_t fpga_wait_started = millis;
-                lcd_print(161, 105, SCALE_1, ALIGN_CENTER,
+                lcd_print(161, UI_WAIT_Y, SCALE_1, ALIGN_CENTER,
                           "Waiting for FPGA...", 0x055F, 0x0025);
                 while((uint32_t)(millis - fpga_wait_started) < 2000)
                     buttons_poll();
@@ -1144,10 +1178,8 @@ void main(void){
     i2c_setup();
     voltmeter_setup();
 
-    gpio_set_mode(FPGA_CS_PORT, GPIO_MODE_OUTPUT_50_MHZ, GPIO_CNF_OUTPUT_PUSHPULL, FPGA_CS_PIN); // FPGA CS pin
-    gpio_set_mode(GPIOA, GPIO_MODE_OUTPUT_50_MHZ, GPIO_CNF_OUTPUT_PUSHPULL, GPIO4); // Probe pin
     
-    lcd_fill_rect(0,0,320,170,0x0025);  // Main background
+    clear_display();  // Main background
     static_elements_draw();                // S meter scale numbers
     
     mode = OPERATION;
@@ -1250,7 +1282,7 @@ void main(void){
         uint32_t scale_position = (freq + 125/2) / 125;
         if(!scale_drawn || scale_position != scale_position_prev || flush_scale)
         {
-            lcd_draw_scale(0, 5, 320, 9, freq, flush_scale);
+            lcd_draw_scale(0, UI_SCALE_Y, 320, 9, freq, flush_scale);
             scale_flush_pending = false;
             scale_position_prev = scale_position;
             scale_drawn = true;
@@ -1269,6 +1301,7 @@ void main(void){
         uint8_t modes_byte = fpga_modes_byte();
         spi_rx = fpga_spi_xfer(freq_word, modes_byte);
         record_status_update(spi_rx.status_byte, millis);
+        if(spectrum_ready) lcd_draw_spectrum(spectrum_rx);
         record_indicator_draw();
         bool ovr = ((spi_rx.status_byte >> 0) & 0b00000001);
         bool sam_lock = ((spi_rx.status_byte >> 1) & 0b00000001);
@@ -1282,18 +1315,18 @@ void main(void){
         uint8_t sam_state = is_sam(modulation) ? (sam_lock ? 2 : 1) : 0;
         uint8_t correction_state = mode == CORRECTION ? (corr_err_dir ? 2 : 1) : 0;
         if(!status_drawn || sam_state != sam_prev)
-            lcd_fill_rect(300, 70, 7, 7,
+            lcd_fill_rect(300, UI_MOD_Y, 7, 7,
                           sam_state == 2 ? 0x4ec0 : sam_state == 1 ? 0x5aeb : 0x0025);
         if(!status_drawn || correction_state != correction_prev)
         {
             if(correction_state != 0)
             {
                 if(!status_drawn || correction_prev == 0)
-                    lcd_fill_rect(160, 68, 3, 7, 0x055f);
-                lcd_fill_rect(148, 68, 7, 7, corr_err_dir ? 0x4ec0 : 0x0025);
-                lcd_fill_rect(168, 68, 7, 7, corr_err_dir ? 0x0025 : 0x4ec0);
+                    lcd_fill_rect(160, UI_CORR_Y, 3, 7, 0x055f);
+                lcd_fill_rect(148, UI_CORR_Y, 7, 7, corr_err_dir ? 0x4ec0 : 0x0025);
+                lcd_fill_rect(168, UI_CORR_Y, 7, 7, corr_err_dir ? 0x0025 : 0x4ec0);
             }
-            else lcd_fill_rect(148, 68, 27, 7, 0x0025);
+            else lcd_fill_rect(148, UI_CORR_Y, 27, 7, 0x0025);
         }
         sam_prev = sam_state;
         correction_prev = correction_state;
@@ -1311,7 +1344,6 @@ void main(void){
             lcd_print_time();
         }
 
-        //lcd_print(35, 98, SCALE_1, ALIGN_LEFT, "Vbat:8.15V", 0x055f, 0x0025);
 
         voltmeter_routine();
 
