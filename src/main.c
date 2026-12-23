@@ -49,9 +49,10 @@ enum {
     UI_TOP = 70,
     UI_SCALE_Y = UI_TOP+5, UI_FREQ_Y = UI_TOP+40,
     UI_TIME_Y = UI_TOP+70, UI_DATE_Y = UI_TOP+80,
-    UI_REC_Y = UI_TOP+90, UI_VBAT_Y = UI_TOP+98,
-    UI_MOD_Y = UI_TOP+70, UI_BW_Y = UI_TOP+85,
-    UI_ATT_Y = UI_TOP+100, UI_VOL_Y = UI_TOP+115,
+    UI_REC_Y = UI_TOP+90, UI_VBAT_Y = UI_REC_Y+10,
+    UI_MOD_Y = UI_TOP+68, UI_MOD2_Y = UI_MOD_Y+12,
+    UI_MOD_LABEL_Y = (UI_MOD_Y+UI_MOD2_Y)/2,
+    UI_BW_Y = UI_MOD2_Y+15, UI_ATT_Y = UI_BW_Y+15, UI_VOL_Y = UI_ATT_Y+15,
     UI_CORR_Y = UI_TOP+68, UI_OFF_Y = UI_TOP+115, UI_SIGNAL_Y = UI_TOP+120,
     UI_BAR_Y = UI_TOP+143, UI_NUMBERS_Y = UI_TOP+150, UI_LOCK_Y = UI_TOP+140,
     UI_POWER_Y = 113, UI_WAIT_Y = 148
@@ -248,18 +249,13 @@ static bool is_sam(uint8_t mod)
     return mod == MOD_SAM || mod == MOD_SAM_L || mod == MOD_SAM_U;
 }
 
-/* The three existing LCD labels are indexed by MOD_LSB, MOD_USB, MOD_SAM. */
-static uint8_t modulation_marks(uint8_t mod)
+/* One underline per mode, spanning all three or five character cells. */
+static void draw_modulation_mark(uint8_t mod, uint16_t color)
 {
-    switch(mod)
-    {
-        case MOD_LSB:   return 1u << MOD_LSB;
-        case MOD_USB:   return 1u << MOD_USB;
-        case MOD_SAM:   return 1u << MOD_SAM;
-        case MOD_SAM_L: return (1u << MOD_SAM) | (1u << MOD_LSB);
-        case MOD_SAM_U: return (1u << MOD_SAM) | (1u << MOD_USB);
-        default:        return 0;
-    }
+    if(mod <= MOD_SAM)
+        lcd_fill_rect(230 + 24*mod, UI_MOD_Y + 9, 18, 2, color);
+    else if(mod == MOD_SAM_L || mod == MOD_SAM_U)
+        lcd_fill_rect(mod == MOD_SAM_L ? 230 : 266, UI_MOD2_Y + 9, 30, 2, color);
 }
 
 /* MOSI: [7] reserved, [6] stop, [5] start, [4:3] BW, [2:0] MOD. */
@@ -504,7 +500,7 @@ void voltmeter_routine()
         uint8_t volt_frac_2 = (V_mv % 100) / 10;
         
         snprintf(voltage_string, sizeof(voltage_string), "Vbat:%d.%d%dV", volt_int, volt_frac_1, volt_frac_2);
-        print_changed(TEXT_VOLTAGE, 35, UI_VBAT_Y, SCALE_1, ALIGN_LEFT, voltage_string, 0x055f, 0x0025);
+        print_changed(TEXT_VOLTAGE, 32, UI_VBAT_Y, SCALE_1, ALIGN_LEFT, voltage_string, 0x055f, 0x0025);
 
         /* One sample is enough; shutdown is latched by the blocking handshake. */
         if(volt_float <= 6.2f) shutdown_power_off();
@@ -710,7 +706,8 @@ void static_elements_draw(void)
         lcd_print(nums_x + nums_x_step*i, nums_y, SCALE_1, ALIGN_CENTER, s_meter_nums[i], 0x055f, 0x0025);
     }
 
-    lcd_print(200, UI_MOD_Y, SCALE_1, ALIGN_LEFT, "MOD: LSB USB ", 0x055f, 0x0025);
+    lcd_print(200, UI_MOD_LABEL_Y, SCALE_1, ALIGN_LEFT, "MOD:", 0x055f, 0x0025);
+    lcd_print(230, UI_MOD_Y, SCALE_1, ALIGN_LEFT, "LSB USB", 0x055f, 0x0025);
     lcd_print(200, UI_BW_Y, SCALE_1, ALIGN_LEFT, " BW: 4.8 2.8 ", 0x055f, 0x0025);
     lcd_print(200, UI_ATT_Y, SCALE_1, ALIGN_LEFT, "ATT:  0  -12 -24", 0x055f, 0x0025);
     lcd_print(200, UI_VOL_Y, SCALE_1, ALIGN_LEFT, "VOL:", 0x055f, 0x0025);
@@ -959,18 +956,22 @@ void modes_routine(uint16_t color, uint16_t bg_color)
     uint8_t selected_time_field = mode == TIME_SET ? time_field : 0xff;
 
     if(!drawn || (prev_bw == BW_0K3) != (bandwidth == BW_0K3))
-        lcd_print(278, UI_MOD_Y, SCALE_1, ALIGN_LEFT, "SAM",
-                  bandwidth != BW_0K3 ? 0x055F : 0xB211, bg_color);
+    {
+        uint16_t sam_color = bandwidth != BW_0K3 ? 0x055F : 0xB211;
+        lcd_print(278, UI_MOD_Y, SCALE_1, ALIGN_LEFT, "SAM", sam_color, bg_color);
+        lcd_print(230, UI_MOD2_Y, SCALE_1, ALIGN_LEFT, "SAM-L SAM-U", sam_color, bg_color);
+    }
     if(!drawn || is_sam(prev_mod) != is_sam(modulation))
         lcd_print(278, UI_BW_Y, SCALE_1, ALIGN_LEFT, "0.3",
                   !is_sam(modulation) ? 0x055F : 0xB211, bg_color);
 
-    uint8_t marks = modulation_marks(modulation);
-    uint8_t changed_marks = marks ^ modulation_marks(prev_mod);
+    if(!drawn || prev_mod != modulation)
+    {
+        if(drawn) draw_modulation_mark(prev_mod, bg_color);
+        draw_modulation_mark(modulation, color);
+    }
     for(uint8_t i = 0; i < 3; i++)
     {
-        if(!drawn || (changed_marks & (1u << i)))
-            lcd_fill_rect(230 + 24*i, UI_MOD_Y + 9, 18, 2, (marks & (1u << i)) ? color : bg_color);
         if(!drawn || (prev_bw == i) != (bandwidth == i))
             lcd_fill_rect(230 + 24*i, UI_BW_Y + 9, 18, 2, bandwidth == i ? color : bg_color);
         if(!drawn || (prev_att == i) != (attenuator == i))
