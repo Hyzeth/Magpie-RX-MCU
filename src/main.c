@@ -7,7 +7,6 @@
 #include <libopencm3/stm32/timer.h>
 #include <libopencm3/stm32/dma.h>
 #include <libopencm3/stm32/spi.h>
-#include <libopencm3/stm32/spi.h>
 #include <libopencm3/stm32/rtc.h>
 #include <libopencm3/stm32/pwr.h>
 #include <libopencm3/stm32/i2c.h>
@@ -255,7 +254,7 @@ static void draw_modulation_mark(uint8_t mod, uint16_t color)
     if(mod <= MOD_SAM)
         lcd_fill_rect(230 + 24*mod, UI_MOD_Y + 9, 18, 2, color);
     else if(mod == MOD_SAM_L || mod == MOD_SAM_U)
-        lcd_fill_rect(mod == MOD_SAM_L ? 230 : 266, UI_MOD2_Y + 9, 30, 2, color);
+        lcd_fill_rect(mod == MOD_SAM_L ? 266 : 230, UI_MOD2_Y + 9, 30, 2, color);
 }
 
 /* MOSI: [7] reserved, [6] stop, [5] start, [4:3] BW, [2:0] MOD. */
@@ -590,6 +589,53 @@ void draw_lock(bool locked)
 
 static uint8_t spectrum_rx[320];
 static bool spectrum_ready;
+
+// Exponential average of displayed heights. 0 = off, 1..6 = 1/2 .. 1/64 per frame.
+#ifndef SPECTRUM_AVG_BITS
+#define SPECTRUM_AVG_BITS 1
+#endif
+#if SPECTRUM_AVG_BITS < 0 || SPECTRUM_AVG_BITS > 6
+#error "SPECTRUM_AVG_BITS must be in 0..6"
+#endif
+
+// Can also be adjusted live in the debugger.
+static volatile uint8_t spectrum_avg_bits = SPECTRUM_AVG_BITS;
+
+static void spectrum_average(uint32_t freq_word, uint8_t att)
+{
+    static uint16_t avg[sizeof spectrum_rx];     // Q8.8, one value per column
+    static uint32_t last_word;
+    static uint8_t last_att, frames;
+
+    // Check every control exchange, including those without a fresh frame.
+    if(freq_word != last_word || att != last_att)
+    {
+        last_word = freq_word;
+        last_att = att;
+        frames = 0;
+    }
+    if(!spectrum_ready) return;
+
+    // The FPGA may still be sending a 32 ms window spanning the tuning step.
+    // Pass four new frames through, then increase smoothing gradually.
+    unsigned bits = spectrum_avg_bits;
+    if(bits > 6) bits = 6;
+    if(frames < 4) bits = 0;
+    else if(frames < 6 && bits > 1) bits = 1;
+    else if(frames < 10 && bits > 2) bits = 2;
+    if(frames < 10) ++frames;
+
+    unsigned half = (1u << bits) >> 1;
+    for(unsigned x = 0; x < sizeof spectrum_rx; ++x)
+    {
+        int target = (int)spectrum_rx[x] << 8;
+        int delta = target - avg[x];
+        // Symmetric rounding keeps the rising and falling slopes identical.
+        int step = ((unsigned)abs(delta) + half) >> bits;
+        avg[x] += delta < 0 ? -step : step;
+        spectrum_rx[x] = (avg[x] + 128u) >> 8;
+    }
+}
 
 spi_rx_struct fpga_spi_xfer(uint32_t freq_word, uint8_t modes_byte)
 {
@@ -959,7 +1005,7 @@ void modes_routine(uint16_t color, uint16_t bg_color)
     {
         uint16_t sam_color = bandwidth != BW_0K3 ? 0x055F : 0xB211;
         lcd_print(278, UI_MOD_Y, SCALE_1, ALIGN_LEFT, "SAM", sam_color, bg_color);
-        lcd_print(230, UI_MOD2_Y, SCALE_1, ALIGN_LEFT, "SAM-L SAM-U", sam_color, bg_color);
+        lcd_print(230, UI_MOD2_Y, SCALE_1, ALIGN_LEFT, "SAM-U SAM-L", sam_color, bg_color);
     }
     if(!drawn || is_sam(prev_mod) != is_sam(modulation))
         lcd_print(278, UI_BW_Y, SCALE_1, ALIGN_LEFT, "0.3",
@@ -1302,6 +1348,7 @@ void main(void){
         uint8_t modes_byte = fpga_modes_byte();
         spi_rx = fpga_spi_xfer(freq_word, modes_byte);
         record_status_update(spi_rx.status_byte, millis);
+        spectrum_average(freq_word, attenuator);
         if(spectrum_ready) lcd_draw_spectrum(spectrum_rx);
         record_indicator_draw();
         bool ovr = ((spi_rx.status_byte >> 0) & 0b00000001);
